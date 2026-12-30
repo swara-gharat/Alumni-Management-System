@@ -1,0 +1,81 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Alumni Profile</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+          rel="stylesheet">
+    <link rel="stylesheet"
+      href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="bg-light">
+
+<div class="container mt-5">
+    <div class="card shadow p-4 mx-auto" style="max-width: 650px;">
+
+        <h3 class="mb-4">Alumni Profile Management</h3>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <div class="alert alert-info">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
+
+        <form method="POST">
+
+            <div class="mb-3">
+                <label class="form-label">Full Name</label>
+                <input type="text" name="name" class="form-control"
+                       value="{{ alumni.name if alumni else '' }}"
+                       required>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Email</label>
+                <input type="email" name="email" class="form-control"
+                       value="{{ alumni.email if alumni else '' }}"
+                       required>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Department</label>
+                <input type="text" name="department" class="form-control"
+                       value="{{ alumni.department if alumni else '' }}">
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Graduation Batch</label>
+                <input type="number" name="batch" class="form-control"
+                       value="{{ alumni.batch if alumni and alumni.batch else '' }}">
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Current Company</label>
+                <input type="text" name="company" class="form-control"
+                       value="{{ alumni.company if alumni else '' }}">
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Designation</label>
+                <input type="text" name="designation" class="form-control"
+                       value="{{ alumni.designation if alumni else '' }}">
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">
+                Save Profile
+            </button>
+
+        </form>
+
+        <a href="{{ url_for('dashboard') }}"
+           class="btn btn-outline-secondary mt-3">
+            Back to Dashboard
+        </a>
+
+    </div>
+</div>
+
+</body>
+</html>

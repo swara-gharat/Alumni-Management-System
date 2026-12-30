@@ -1,0 +1,85 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - Alumni Connect</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+          rel="stylesheet">
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="login-card">
+
+        <div class="text-center mb-4">
+            <h2 class="fw-bold" style="color: #2457a7;">
+                Alumni Connect
+            </h2>
+            <p class="text-muted">
+                Welcome back! Sign in to continue.
+            </p>
+        </div>
+
+        <h5 class="text-center mb-4">User Login</h5>
+
+        {% if error %}
+        <div class="alert alert-danger">
+            {{ error }}
+        </div>
+        {% endif %}
+
+        <form method="POST">
+
+            <div class="mb-3">
+                <label class="form-label">Username</label>
+                <input type="text"
+                       name="username"
+                       class="form-control"
+                       placeholder="Enter your username"
+                       required>
+            </div>
+
+            <div class="mb-4">
+                <label class="form-label">Password</label>
+                <input type="password"
+                       name="password"
+                       class="form-control"
+                       placeholder="Enter your password"
+                       required>
+            </div>
+
+            <button type="submit"
+                    class="btn btn-primary w-100">
+                Sign In
+            </button>
+
+            <div class="text-center mt-3">
+    <p class="mb-1">New to Alumni Connect?</p>
+
+    <a href="{{ url_for('register') }}"
+       class="text-decoration-none fw-semibold">
+        Create an Account
+    </a>
+</div>
+
+        </form>
+
+        <p class="text-center text-muted mt-4 mb-0"
+           style="font-size: 13px;">
+            Alumni Management System
+        </p>
+
+    </div>
+
+</div>
+
+</body>
+</html>

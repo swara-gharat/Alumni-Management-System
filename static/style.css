@@ -1,0 +1,144 @@
+
+:root {
+    --primary: #2457a7;
+    --primary-dark: #193f7a;
+    --background: #f4f7fc;
+    --text: #263449;
+    --muted: #718096;
+    --white: #ffffff;
+    --border: #e3eaf3;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    background: var(--background);
+    color: var(--text);
+    font-family: "Segoe UI", Arial, sans-serif;
+    min-height: 100vh;
+}
+
+/* Navigation */
+.navbar {
+    background: var(--primary) !important;
+    padding: 14px 0;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+}
+
+.navbar-brand {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}
+
+/* Page layout */
+.container {
+    padding-bottom: 35px;
+}
+
+.page-heading {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.page-subtitle {
+    color: var(--muted);
+    margin-bottom: 25px;
+}
+
+/* Cards */
+.card {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(30, 55, 90, 0.05);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 7px 20px rgba(30, 55, 90, 0.09);
+}
+
+.card h5 {
+    font-weight: 650;
+    color: var(--primary-dark);
+}
+
+/* Buttons */
+.btn {
+    border-radius: 7px;
+    padding: 9px 17px;
+    font-weight: 500;
+}
+
+.btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+.btn-primary:hover {
+    background: var(--primary-dark);
+    border-color: var(--primary-dark);
+}
+
+/* Forms */
+.form-control {
+    border: 1px solid #d8e0ec;
+    border-radius: 7px;
+    padding: 10px 12px;
+}
+
+.form-control:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(36, 87, 167, 0.12);
+}
+
+.form-label {
+    font-weight: 600;
+    color: var(--text);
+}
+
+/* Tables */
+.table {
+    background: var(--white);
+    border-color: var(--border);
+}
+
+.table thead th {
+    background: #eaf0fa;
+    color: var(--primary-dark);
+    padding: 13px;
+}
+
+.table tbody td {
+    padding: 12px;
+    vertical-align: middle;
+}
+
+/* Login page */
+.login-card {
+    max-width: 450px;
+    margin: 70px auto;
+    padding: 35px;
+    background: var(--white);
+    border-radius: 14px;
+    box-shadow: 0 8px 30px rgba(30, 55, 90, 0.10);
+}
+
+/* Section spacing */
+.section-card {
+    padding: 25px;
+    margin-bottom: 25px;
+}
+
+/* Footer */
+.footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 20px;
+}
