@@ -1,0 +1,148 @@
+# Security Audit Report
+
+**Project:** Alumni Management System  
+**Components Evaluated:** Service 5 (Mentorship Management) & Service 6 (Job Opportunities)  
+**Artifacts Reviewed:** Planner Agent Specifications, Developer Agent Implementation (`app.py`, `database.py`, Jinja2 templates), and Test Agent QA Report  
+**Audit Role:** Security Agent  
+
+---
+
+## 1. Executive Summary
+
+A comprehensive security review was performed on the Mentorship Management and Job Opportunities modules. The review assessed authentication and authorization logic, SQL injection defenses, input handling, ownership verification, CSRF and XSS protections, and information exposure risks.
+
+**Key Observations:**
+- **Positive Controls:** SQL queries consistently use parameterized statements (`?`), effectively preventing SQL injection. Role-Based Access Control (RBAC) and explicit resource ownership checks are enforced on primary object modification and deletion routes.
+- **Key Vulnerabilities & Deficiencies:** There is an absence of Cross-Site Request Forgery (CSRF) tokens in state-modifying HTML forms. Additionally, the mentorship dispatch route lacks validation of the recipient's identity, role, and active status, allowing potential data pollution.
+
+---
+
+## 2. Verified Security Measures
+
+Based on direct inspection of the supplied source code, the following security controls have been correctly implemented:
+
+1. **SQL Injection Countermeasures**
+   - All queries in `database.py` use parameterized queries with `?` placeholders (e.g., `cursor.execute("SELECT ... WHERE mp.alumni_id = ?", (alumni_id,))`).
+   - Wildcard searches in `get_available_mentors` and `get_all_jobs` bind concatenated search terms as discrete parameters rather than executing raw string formatting inside the SQL statement.
+
+2. **Role-Based Route Protection**
+   - The `@login_required` decorator validates session existence across all endpoints.
+   - The `@role_required` decorator restricts privileged actions:
+     - Only users with the `Alumni` role can manage mentor profiles (`/mentorship/profile`), respond to mentorship requests (`/mentorship/requests/<id>/respond`), post jobs (`/jobs/create`), and edit jobs (`/jobs/<id>/edit`).
+     - Only users with the `Student` role can initiate mentorship requests (`/mentorship/request/<mentor_id>`).
+
+3. **Horizontal Privilege Escalation (IDOR) & Ownership Verification**
+   - **Job Deletion (`delete_job`):** Enforces that the deleting user is either the author (`job['alumni_id'] == session.get('user_id')`) or possesses the `Admin` role.
+   - **Job Editing (`edit_job`):** Validates that `job['alumni_id'] == session['user_id']` before displaying the edit interface or saving modifications.
+   - **Request Response (`respond_mentorship_request`):** Verifies `req['mentor_id'] == user_id`, preventing third parties from accepting or rejecting requests meant for other mentors.
+
+4. **Self-Targeting and Duplicate Controls**
+   - `send_mentorship_request` prevents a user from requesting mentorship from themselves (`student_id == mentor_id`).
+   - A database check (`get_active_request_between`) prevents duplicate pending requests between the same student and mentor.
+
+5. **Template Context Auto-Escaping (XSS Defense)**
+   - The Jinja2 templates rely on default auto-escaping and do not employ the `| safe` filter on user-supplied variables (`name`, `bio`, `description`, `application_info`), reducing standard Cross-Site Scripting risks.
+
+---
+
+## 3. Potential Vulnerabilities & Security Risks
+
+The following issues were identified through static source analysis:
+
+### HIGH Severity
+
+#### SEC-001: Absence of CSRF Protection on Mutating POST Endpoints
+* **Description:** None of the state-modifying forms in the Jinja2 templates (`/jobs/create`, `/jobs/<id>/edit`, `/jobs/<id>/delete`, `/mentorship/profile`, `/mentorship/request/<id>`, `/mentorship/requests/<id>/respond`) include CSRF tokens. Furthermore, `app.py` contains no CSRF token validation logic.
+* **Potential Impact:** An authenticated user who visits an untrusted or malicious third-party site could have unauthorized actions executed on their behalf (e.g., submitting mentorship requests, modifying profiles, or deleting job postings) via Cross-Site Request Forgery.
+* **Classification:** High
+
+#### SEC-002: Incomplete Recipient Validation on Mentorship Request Dispatch
+* **Description:** The `send_mentorship_request` endpoint checks that `student_id != mentor_id` and checks for duplicate pending requests, but does not verify:
+  1. That `mentor_id` corresponds to a valid existing record in `users`.
+  2. That `mentor_id` has the `Alumni` role.
+  3. That the target alumnus has an active profile with `is_available = 1`.
+* **Potential Impact:** A student can submit arbitrary request records assigned to non-mentor accounts, other students, administrators, or unavailable mentors by directly submitting modified `mentor_id` parameters.
+* **Classification:** High
+
+---
+
+### MEDIUM Severity
+
+#### SEC-003: Missing Request State Machine Validation
+* **Description:** In `respond_mentorship_request`, the application checks that `action in ['Accepted', 'Rejected']` and validates ownership, but does not confirm whether the current status of the request is `'Pending'`.
+* **Potential Impact:** An alumnus can repeatedly overwrite the resolution state of historical or already finalized requests, leading to inconsistent audit histories and unexpected state changes for the student.
+* **Classification:** Medium
+
+#### SEC-004: Potential Schema Discrepancy (Runtime Denial-of-Service Risk)
+* **Description:** As noted in the QA report, the implementation in `database.py` references table `mentor_profiles` and column `expertise_area`, whereas the Planner Agent specification specifies `mentorship_profiles` and `expertise`.
+* **Potential Impact:** If database migration scripts strictly followed the architectural specification, endpoints executing these database helper functions will encounter unhandled `sqlite3.OperationalError` exceptions, resulting in HTTP 500 errors across the mentorship service.
+* **Classification:** Medium (Operational / Availability Risk)
+
+---
+
+### LOW Severity
+
+#### SEC-005: Unbounded Text Inputs and Missing Application Info Validation
+* **Description:** Form fields such as `title`, `company`, `location`, `expertise_area`, and `description` lack server-side length constraints. Furthermore, `application_info` accepts arbitrary text without format validation (e.g., validating for a valid URL scheme or email address).
+* **Potential Impact:** Unbounded inputs can lead to UI rendering anomalies or database bloat. If `application_info` is converted into a clickable hyperlink in future frontend revisions without URI scheme validation, it could expose users to `javascript:` URI-based XSS attacks.
+* **Classification:** Low
+
+#### SEC-006: Disclosure of User Email Addresses
+* **Description:** Endpoints `/mentorship/mentors` and `/jobs/<id>` expose the email addresses (`u.email`) of mentors and job posters to all authenticated users.
+* **Potential Impact:** While often intentional in internal institutional directories, broad exposure of direct email addresses allows indiscriminate scraping by any registered account.
+* **Classification:** Low
+
+---
+
+## 4. Areas Requiring Manual or Runtime Verification
+
+Because static analysis cannot fully ascertain the entire operational environment, the following areas require manual verification in the live deployment:
+
+1. **Global CSRF Middleware:**
+   - *Verification Needed:* Check whether CSRF protection is initialized globally at the Flask application level (e.g., via `flask_wtf.csrf.CSRFProtect(app)`) elsewhere in the codebase not included in the provided excerpt. If global CSRF middleware is active, verify that form submissions without tokens are genuinely rejected with HTTP 400.
+
+2. **Session Configuration & Cookie Security:**
+   - *Verification Needed:* Inspect `app.config` to verify that session cookies have flags properly configured:
+     - `SESSION_COOKIE_HTTPONLY = True` (mitigates cookie access via client-side script)
+     - `SESSION_COOKIE_SECURE = True` (ensures cookies are only transmitted over HTTPS)
+     - `SESSION_COOKIE_SAMESITE = 'Lax'` or `'Strict'` (provides defense-in-depth against CSRF)
+
+3. **Database Schema Alignment:**
+   - *Verification Needed:* Inspect the live SQLite schema (`sqlite_master`) to confirm whether the deployed table is `mentor_profiles` or `mentorship_profiles`, and ensure column names match query statements.
+
+4. **Admin Role Isolation in Mentorship Requests:**
+   - *Verification Needed:* Verify whether administrative auditing requirements for mentorship requests are handled in a dedicated admin module, as the current implementation returns an empty list (`requests_list = []`) for administrators accessing `/mentorship/requests`.
+
+---
+
+## 5. Security Recommendations
+
+### Practical Security Improvements
+
+1. **Implement Robust CSRF Defense:**
+   - Integrate `flask_wtf.csrf.CSRFProtect` into the Flask app.
+   - Include `{{ csrf_token() }}` hidden inputs in all HTML forms performing `POST` requests.
+
+2. **Harden Target Recipient Checks:**
+   - Update `send_mentorship_request` to verify that the target mentor exists, holds the `Alumni` role, and currently has `is_available == 1`:
+     ```python
+     mentor_profile = get_mentor_profile(mentor_id)
+     if not mentor_profile or mentor_profile['is_available'] != 1:
+         flash("Mentorship is not available for this user.", "danger")
+         return redirect(url_for('list_mentors'))
+     ```
+
+3. **Enforce Strict State Transitions:**
+   - Ensure `respond_mentorship_request` only operates on requests where `status == 'Pending'`:
+     ```python
+     if req['status'] != 'Pending':
+         flash("This request has already been finalized.", "warning")
+         return redirect(url_for('view_mentorship_requests'))
+     ```
+
+4. **Input Length and Format Constraints:**
+   - Enforce reasonable maximum lengths on inputs (e.g., title ≤ 150 chars, expertise ≤ 255 chars, description ≤ 4000 chars) both via HTML attributes (`maxlength`) and server-side checks.
+   - If `application_info` contains a link, validate that it strictly uses safe URI schemes (such as `http://` or `https://` or `mailto:`) before rendering it as an actionable hyperlink.
+
+5. **Harmonize Database Schema:**
+   - Ensure the database initialization script and `database.py` use identical table and column identifiers across the entire codebase to prevent runtime operational errors.

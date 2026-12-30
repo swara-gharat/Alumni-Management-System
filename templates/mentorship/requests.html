@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container my-4">
+
+    <h2 class="mb-4">Mentorship Requests</h2>
+
+    {% if requests %}
+
+    {% for req in requests %}
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+
+            {% if role == 'alumni' %}
+                <h5>{{ req.student_name }}</h5>
+                <p class="text-muted">{{ req.student_email }}</p>
+            {% else %}
+                <h5>{{ req.mentor_name }}</h5>
+                <p class="text-muted">{{ req.mentor_email }}</p>
+                <span class="badge bg-info">{{ req.expertise_area }}</span>
+            {% endif %}
+
+            <p class="mt-3">{{ req.message }}</p>
+
+            <p>
+                **Status:**
+                {% if req.status == 'pending' %}
+                    <span class="badge bg-warning text-dark">Pending</span>
+                {% elif req.status == 'accepted' %}
+                    <span class="badge bg-success">Accepted</span>
+                {% else %}
+                    <span class="badge bg-danger">Rejected</span>
+                {% endif %}
+            </p>
+
+            {% if role == 'alumni' and req.status == 'pending' %}
+            <div class="d-flex gap-2">
+
+                <form method="POST"
+                      action="{{ url_for('respond_mentorship_request',
+                                         request_id=req.id,
+                                         action='accept') }}">
+                    <button type="submit" class="btn btn-success btn-sm">
+                        Accept
+                    </button>
+                </form>
+
+                <form method="POST"
+                      action="{{ url_for('respond_mentorship_request',
+                                         request_id=req.id,
+                                         action='reject') }}">
+                    <button type="submit" class="btn btn-danger btn-sm">
+                        Reject
+                    </button>
+                </form>
+
+            </div>
+            {% endif %}
+
+        </div>
+    </div>
+    {% endfor %}
+
+    {% else %}
+    <div class="alert alert-info">
+        No mentorship requests found.
+    </div>
+    {% endif %}
+
+    <a href="{{ url_for('dashboard') }}" class="btn btn-secondary mt-2">
+        Back to Dashboard
+    </a>
+
+</div>
+{% endblock %}

@@ -1,11 +1,30 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 
 from functools import wraps
-from werkzeug.security import check_password_hash
-from database import init_db, get_db_connection
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from database import (
+    init_db,
+    get_db_connection,
+    get_mentor_profile_by_user_id,
+    upsert_mentor_profile,
+    get_available_mentors,
+    get_existing_mentorship_request,
+    create_mentorship_request,
+    get_requests_for_mentor,
+    get_requests_for_student,
+    get_mentorship_request_by_id,
+    update_mentorship_request_status,
+    create_job,
+    get_all_active_jobs,
+    get_job_by_id,
+    get_jobs_by_user,
+    update_job,
+    delete_job
+)
+
 import sqlite3
 from datetime import date
-from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 
@@ -26,17 +45,21 @@ def login_required(f):
 
 
 # Check whether the logged-in user has the required role
-def role_required(required_role):
+def role_required(*required_roles):
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
+
             if "user_id" not in session:
                 return redirect(url_for("login"))
 
-            if session.get("role") != required_role:
+            user_role = session.get("role", "").lower()
+
+            if user_role not in required_roles:
                 return "Access Denied: You are not authorized.", 403
 
             return f(*args, **kwargs)
+
         return decorated_function
     return decorator
 
@@ -461,5 +484,347 @@ def register_event(event_id):
 
     return redirect(url_for("events"))
 
+# ==========================================================
+# SERVICE 5: MENTORSHIP MANAGEMENT
+# ==========================================================
+
+# 1. Browse available mentors
+@app.route("/mentorship/mentors")
+@login_required
+def list_mentors():
+
+    mentors = get_available_mentors()
+
+    return render_template(
+        "mentorship/mentors_list.html",
+        mentors=mentors
+    )
+
+
+# 2. Create or update mentor profile
+@app.route("/mentorship/profile", methods=["GET", "POST"])
+@role_required("alumni")
+def manage_mentor_profile():
+
+    user_id = session["user_id"]
+
+    if request.method == "POST":
+
+        expertise_area = request.form.get("expertise_area", "").strip()
+        bio = request.form.get("bio", "").strip()
+        is_available = 1 if request.form.get("is_available") else 0
+
+        if not expertise_area:
+            flash("Please enter your area of expertise.")
+            return redirect(url_for("manage_mentor_profile"))
+
+        upsert_mentor_profile(
+            user_id, expertise_area, bio, is_available
+        )
+
+        flash("Mentor profile saved successfully!")
+        return redirect(url_for("manage_mentor_profile"))
+
+    profile = get_mentor_profile_by_user_id(user_id)
+
+    return render_template(
+        "mentorship/mentor_profile.html",
+        profile=profile
+    )
+
+
+# 3. Student sends a mentorship request
+@app.route("/mentorship/request/<int:mentor_id>", methods=["POST"])
+@role_required("student")
+def send_mentorship_request(mentor_id):
+
+    student_id = session["user_id"]
+    message = request.form.get("message", "").strip()
+
+    if not message:
+        flash("Please enter a message with your mentorship goals.")
+        return redirect(url_for("list_mentors"))
+
+    if mentor_id == student_id:
+        flash("You cannot request mentorship from yourself.")
+        return redirect(url_for("list_mentors"))
+
+    # Verify that the mentor exists and is available
+    mentor = get_mentor_profile_by_user_id(mentor_id)
+
+    if not mentor or not mentor["is_available"]:
+        flash("This mentor is currently unavailable.")
+        return redirect(url_for("list_mentors"))
+
+    # Check whether a request already exists
+    existing = get_existing_mentorship_request(
+        mentor_id, student_id
+    )
+
+    if existing:
+        flash("You have already sent a request to this mentor.")
+        return redirect(url_for("view_mentorship_requests"))
+
+    create_mentorship_request(
+        mentor_id, student_id, message
+    )
+
+    flash("Mentorship request sent successfully!")
+    return redirect(url_for("view_mentorship_requests"))
+
+
+# 4. View mentorship requests
+@app.route("/mentorship/requests")
+@login_required
+def view_mentorship_requests():
+
+    user_id = session["user_id"]
+    role = session.get("role", "").lower()
+
+    if role == "alumni":
+        requests = get_requests_for_mentor(user_id)
+
+    elif role == "student":
+        requests = get_requests_for_student(user_id)
+
+    else:
+        flash("No mentorship requests available for your role.")
+        return redirect(url_for("dashboard"))
+
+    return render_template(
+        "mentorship/requests.html",
+        requests=requests,
+        role=role
+    )
+
+
+# 5. Alumni accepts or rejects a mentorship request
+@app.route(
+    "/mentorship/requests/<int:request_id>/<string:action>",
+    methods=["POST"]
+)
+@role_required("alumni")
+def respond_mentorship_request(request_id, action):
+
+    if action not in ["accept", "reject"]:
+        flash("Invalid request action.")
+        return redirect(url_for("view_mentorship_requests"))
+
+    req = get_mentorship_request_by_id(request_id)
+
+    if not req:
+        flash("Mentorship request not found.")
+        return redirect(url_for("view_mentorship_requests"))
+
+    # Verify that this request belongs to the logged-in alumnus
+    if req["mentor_id"] != session["user_id"]:
+        flash("You are not authorized to respond to this request.")
+        return redirect(url_for("view_mentorship_requests"))
+
+    if req["status"] != "pending":
+        flash("This request has already been handled.")
+        return redirect(url_for("view_mentorship_requests"))
+
+    # Check mentor capacity before accepting
+    if action == "accept":
+
+        mentor = get_mentor_profile_by_user_id(session["user_id"])
+
+        conn = get_db_connection()
+
+        accepted_count = conn.execute("""
+            SELECT COUNT(*) AS total
+            FROM mentorship_requests
+            WHERE mentor_id = ? AND status = 'accepted'
+        """, (session["user_id"],)).fetchone()["total"]
+
+        conn.close()
+
+        if not mentor or accepted_count >= mentor["max_mentees"]:
+            flash("Your mentorship capacity has been reached.")
+            return redirect(url_for("view_mentorship_requests"))
+
+        new_status = "accepted"
+
+    else:
+        new_status = "rejected"
+
+    update_mentorship_request_status(request_id, new_status)
+
+    flash(f"Mentorship request {new_status} successfully!")
+
+    return redirect(url_for("view_mentorship_requests"))
+
+# ==========================================================
+# SERVICE 6: JOB OPPORTUNITIES
+# ==========================================================
+
+# View all active jobs with search and filtering
+@app.route("/jobs")
+@login_required
+def list_jobs():
+    search_keyword = request.args.get("search", "").strip()
+    job_type = request.args.get("job_type", "").strip()
+
+    jobs = get_all_active_jobs(
+        search_keyword if search_keyword else None,
+        job_type if job_type else None
+    )
+
+    return render_template(
+        "jobs/job_list.html",
+        jobs=jobs,
+        search_keyword=search_keyword
+    )
+
+
+# Create a new job post
+@app.route("/jobs/create", methods=["GET", "POST"])
+@role_required("alumni")
+def create_job_post():
+
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()
+        company = request.form.get("company", "").strip()
+        location = request.form.get("location", "").strip()
+        job_type = request.form.get("job_type", "").strip()
+        description = request.form.get("description", "").strip()
+        application_info = request.form.get("application_info", "").strip()
+        deadline = request.form.get("deadline") or None
+
+        if not all([
+            title, company, location, job_type,
+            description, application_info
+        ]):
+            flash("Please fill in all required fields.")
+            return redirect(url_for("create_job_post"))
+
+        if job_type not in [
+            "Full-time", "Part-time", "Internship", "Remote"
+        ]:
+            flash("Invalid job type.")
+            return redirect(url_for("create_job_post"))
+
+        if deadline:
+            try:
+                if date.fromisoformat(deadline) < date.today():
+                    flash("Application deadline cannot be in the past.")
+                    return redirect(url_for("create_job_post"))
+            except ValueError:
+                flash("Invalid application deadline.")
+                return redirect(url_for("create_job_post"))
+
+        create_job(
+            session["user_id"],
+            title,
+            company,
+            location,
+            job_type,
+            description,
+            application_info,
+            deadline
+        )
+
+        flash("Job opportunity posted successfully!")
+        return redirect(url_for("list_jobs"))
+
+    return render_template("jobs/job_form.html", job=None)
+
+
+# View individual job details
+@app.route("/jobs/<int:job_id>")
+@login_required
+def job_details(job_id):
+    job = get_job_by_id(job_id)
+
+    if not job or not job["is_active"]:
+        flash("Job opportunity not found.")
+        return redirect(url_for("list_jobs"))
+
+    return render_template("jobs/job_details.html", job=job)
+
+
+# Edit an existing job post
+@app.route("/jobs/edit/<int:job_id>", methods=["GET", "POST"])
+@role_required("alumni")
+def edit_job_post(job_id):
+    job = get_job_by_id(job_id)
+
+    if not job:
+        flash("Job opportunity not found.")
+        return redirect(url_for("list_jobs"))
+
+    if job["posted_by"] != session["user_id"]:
+        return "You are not authorized to edit this job.", 403
+
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()
+        company = request.form.get("company", "").strip()
+        location = request.form.get("location", "").strip()
+        job_type = request.form.get("job_type", "").strip()
+        description = request.form.get("description", "").strip()
+        application_info = request.form.get("application_info", "").strip()
+        deadline = request.form.get("deadline") or None
+        is_active = 1 if request.form.get("is_active") else 0
+
+        if not all([
+            title, company, location, job_type,
+            description, application_info
+        ]):
+            flash("Please fill in all required fields.")
+            return redirect(url_for("edit_job_post", job_id=job_id))
+
+        if job_type not in [
+            "Full-time", "Part-time", "Internship", "Remote"
+        ]:
+            flash("Invalid job type.")
+            return redirect(url_for("edit_job_post", job_id=job_id))
+
+        if deadline:
+            try:
+                if date.fromisoformat(deadline) < date.today():
+                    flash("Application deadline cannot be in the past.")
+                    return redirect(url_for("edit_job_post", job_id=job_id))
+            except ValueError:
+                flash("Invalid application deadline.")
+                return redirect(url_for("edit_job_post", job_id=job_id))
+
+        update_job(
+            job_id,
+            title,
+            company,
+            location,
+            job_type,
+            description,
+            application_info,
+            deadline,
+            is_active
+        )
+
+        flash("Job opportunity updated successfully!")
+        return redirect(url_for("job_details", job_id=job_id))
+
+    return render_template("jobs/job_form.html", job=job)
+
+
+# Delete a job post
+@app.route("/jobs/delete/<int:job_id>", methods=["POST"])
+@role_required("alumni")
+def delete_job_post(job_id):
+    job = get_job_by_id(job_id)
+
+    if not job:
+        flash("Job opportunity not found.")
+        return redirect(url_for("list_jobs"))
+
+    if job["posted_by"] != session["user_id"]:
+        return "You are not authorized to delete this job.", 403
+
+    delete_job(job_id)
+
+    flash("Job opportunity deleted successfully!")
+    return redirect(url_for("list_jobs"))
+
 if __name__ == "__main__":
     app.run(debug=True)
+

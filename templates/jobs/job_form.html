@@ -1,0 +1,121 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container my-4">
+
+    <h2 class="mb-4">
+        {{ 'Edit Job Opportunity' if job else 'Post a Job Opportunity' }}
+    </h2>
+
+    <div class="card shadow-sm">
+        <div class="card-body">
+
+            <form method="POST">
+
+                <div class="mb-3">
+                    <label class="form-label">Job Title</label>
+                    <input type="text"
+                           name="title"
+                           class="form-control"
+                           value="{{ job.title if job else '' }}"
+                           required>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Company</label>
+                    <input type="text"
+                           name="company"
+                           class="form-control"
+                           value="{{ job.company if job else '' }}"
+                           required>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Location</label>
+                    <input type="text"
+                           name="location"
+                           class="form-control"
+                           value="{{ job.location if job else '' }}"
+                           required>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Job Type</label>
+                    <select name="job_type" class="form-select" required>
+                        <option value="Full-time"
+                            {% if job and job.job_type == 'Full-time' %}selected{% endif %}>
+                            Full-time
+                        </option>
+
+                        <option value="Part-time"
+                            {% if job and job.job_type == 'Part-time' %}selected{% endif %}>
+                            Part-time
+                        </option>
+
+                        <option value="Internship"
+                            {% if job and job.job_type == 'Internship' %}selected{% endif %}>
+                            Internship
+                        </option>
+
+                        <option value="Remote"
+                            {% if job and job.job_type == 'Remote' %}selected{% endif %}>
+                            Remote
+                        </option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Job Description</label>
+                    <textarea name="description"
+                              class="form-control"
+                              rows="5"
+                              required>{{ job.description if job else '' }}</textarea>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Application Information</label>
+                    <input type="text"
+                           name="application_info"
+                           class="form-control"
+                           value="{{ job.application_info if job else '' }}"
+                           placeholder="Application URL or email address"
+                           required>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Application Deadline</label>
+                    <input type="date"
+                           name="deadline"
+                           class="form-control"
+                           value="{{ job.deadline if job and job.deadline else '' }}">
+                </div>
+
+                {% if job %}
+                <div class="form-check mb-3">
+                    <input type="checkbox"
+                           name="is_active"
+                           class="form-check-input"
+                           id="is_active"
+                           {% if job.is_active %}checked{% endif %}>
+                    <label class="form-check-label" for="is_active">
+                        Keep this job active
+                    </label>
+                </div>
+                {% endif %}
+
+                <button type="submit" class="btn btn-primary">
+                    {{ 'Update Job' if job else 'Post Job' }}
+                </button>
+
+                <a href="{{ url_for('list_jobs') }}"
+                   class="btn btn-secondary">
+                    Cancel
+                </a>
+
+            </form>
+
+        </div>
+    </div>
+
+</div>
+{% endblock %}

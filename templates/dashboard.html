@@ -16,7 +16,6 @@
 
 <body>
 
-<!-- Navigation Bar -->
 <nav class="navbar navbar-dark">
     <div class="container">
 
@@ -36,8 +35,6 @@
     </div>
 </nav>
 
-
-<!-- Dashboard Content -->
 <div class="container mt-5">
 
     <h2 class="page-heading">
@@ -49,7 +46,6 @@
         Explore profiles, events and opportunities.
     </p>
 
-
     <div class="row g-4">
 
         <!-- Alumni Profile -->
@@ -57,10 +53,7 @@
         <div class="col-md-6 col-lg-4">
             <div class="card p-4 h-100">
                 <h5>Alumni Profile</h5>
-
-                <p>
-                    Manage and update your professional profile.
-                </p>
+                <p>Manage and update your professional profile.</p>
 
                 <a href="{{ url_for('profile') }}"
                    class="btn btn-primary mt-auto">
@@ -70,16 +63,12 @@
         </div>
         {% endif %}
 
-
         <!-- Student Profile -->
         {% if role == 'student' %}
         <div class="col-md-6 col-lg-4">
             <div class="card p-4 h-100">
                 <h5>Student Profile</h5>
-
-                <p>
-                    Manage and update your academic information.
-                </p>
+                <p>Manage and update your academic information.</p>
 
                 <a href="{{ url_for('student_profile') }}"
                    class="btn btn-primary mt-auto">
@@ -88,7 +77,6 @@
             </div>
         </div>
         {% endif %}
-
 
         <!-- Combined Directory -->
         <div class="col-md-6 col-lg-4">
@@ -107,7 +95,6 @@
             </div>
         </div>
 
-
         <!-- Events -->
         <div class="col-md-6 col-lg-4">
             <div class="card p-4 h-100">
@@ -125,6 +112,127 @@
             </div>
         </div>
 
+        <!-- Student Features -->
+        {% if role == 'student' %}
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>Mentorship Opportunities</h5>
+
+                <p>
+                    Explore available alumni mentors and
+                    request guidance for your career.
+                </p>
+
+                <a href="{{ url_for('list_mentors') }}"
+                   class="btn btn-primary mt-auto">
+                    Browse Mentors
+                </a>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>My Mentorship Requests</h5>
+
+                <p>
+                    View your mentorship requests and
+                    track their current status.
+                </p>
+
+                <a href="{{ url_for('view_mentorship_requests') }}"
+                   class="btn btn-primary mt-auto">
+                    View Requests
+                </a>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>Job Opportunities</h5>
+
+                <p>
+                    Browse job opportunities and internships
+                    shared by alumni.
+                </p>
+
+                <a href="{{ url_for('list_jobs') }}"
+                   class="btn btn-primary mt-auto">
+                    Explore Jobs
+                </a>
+            </div>
+        </div>
+
+        {% endif %}
+
+        <!-- Alumni Features -->
+        {% if role == 'alumni' %}
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>Mentor Profile</h5>
+
+                <p>
+                    Create or update your mentor profile and
+                    manage your mentoring availability.
+                </p>
+
+                <a href="{{ url_for('manage_mentor_profile') }}"
+                   class="btn btn-primary mt-auto">
+                    Manage Mentor Profile
+                </a>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>Mentorship Requests</h5>
+
+                <p>
+                    View student mentorship requests and
+                    accept or reject them.
+                </p>
+
+                <a href="{{ url_for('view_mentorship_requests') }}"
+                   class="btn btn-primary mt-auto">
+                    View Requests
+                </a>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>Job Opportunities</h5>
+
+                <p>
+                    Explore job listings and opportunities
+                    shared by other alumni.
+                </p>
+
+                <a href="{{ url_for('list_jobs') }}"
+                   class="btn btn-primary mt-auto">
+                    Browse Jobs
+                </a>
+            </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-4 h-100">
+                <h5>Post a Job</h5>
+
+                <p>
+                    Share job openings and internship
+                    opportunities with students.
+                </p>
+
+                <a href="{{ url_for('create_job_post') }}"
+                   class="btn btn-primary mt-auto">
+                    Create Job Post
+                </a>
+            </div>
+        </div>
+
+        {% endif %}
 
         <!-- Administration -->
         {% if role == 'admin' %}
@@ -147,8 +255,6 @@
 
     </div>
 
-
-    <!-- Footer -->
     <div class="footer mt-5">
         Alumni Connect | Alumni Management System
     </div>

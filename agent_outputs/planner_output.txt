@@ -1,0 +1,181 @@
+# Implementation Plan: Assignment 5 – Mentorship Management & Job Opportunities
+
+**Project:** Alumni Management System  
+**Role:** Planner Agent  
+**Target Audience:** Developer Agent  
+**Stack:** Python, Flask, SQLite, Jinja2, Bootstrap  
+
+---
+
+## 1. Requirements Analysis
+
+### Service 5: Mentorship Management
+* **Workflow:**
+  1. An alumnus opts in to mentor by creating/updating a mentorship profile (expertise, bio, availability status).
+  2. Students browse a directory of active mentors and their profiles.
+  3. A student submits a mentorship request with an introductory note/message.
+  4. The alumnus receives the request and updates its status (`Accepted` or `Rejected`).
+  5. Both parties can track their ongoing or historical mentorship requests.
+
+### Service 6: Job Opportunities
+* **Workflow:**
+  1. An alumnus creates a job posting with details: Title, Company, Location, Description, and Application Instructions/Link.
+  2. Students browse the list of available jobs, filter/search (optional but recommended), and view full job details.
+  3. The posting alumnus can view, edit, or delete their posted listings.
+
+---
+
+## 2. Database Schema (SQLite)
+
+To avoid breaking Assignment 4, we will **not modify the existing `users` table**. We will add three new tables linked via foreign keys to `users(id)`.
+
+### Table 1: `mentorship_profiles`
+Stores mentor-specific details for alumni who offer mentorship.
+
+| Column | Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Unique record ID |
+| `alumni_id` | INTEGER | NOT NULL UNIQUE, FK(`users.id`) | Reference to user |
+| `expertise` | TEXT | NOT NULL | e.g., "Web Dev, Cloud, AI" |
+| `bio` | TEXT | NULL | Brief description / background |
+| `is_available` | INTEGER | NOT NULL DEFAULT 1 | 1 = Accepting mentees, 0 = Unavailable |
+| `created_at` | TIMESTAMP | DEFAULT CURRENT_TIMESTAMP | Record creation time |
+
+### Table 2: `mentorship_requests`
+Stores interaction records between students and alumni.
+
+| Column | Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Unique request ID |
+| `mentor_id` | INTEGER | NOT NULL, FK(`users.id`) | Target alumni user |
+| `student_id` | INTEGER | NOT NULL, FK(`users.id`) | Requesting student user |
+| `message` | TEXT | NOT NULL | Student's request pitch |
+| `status` | TEXT | NOT NULL DEFAULT 'Pending' | `'Pending'`, `'Accepted'`, `'Rejected'` |
+| `response_message`| TEXT | NULL | Optional message from mentor |
+| `created_at` | TIMESTAMP | DEFAULT CURRENT_TIMESTAMP | Submission timestamp |
+| `updated_at` | TIMESTAMP | DEFAULT CURRENT_TIMESTAMP | Status update timestamp |
+
+### Table 3: `jobs`
+Stores job and internship opportunities posted by alumni.
+
+| Column | Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Unique job ID |
+| `alumni_id` | INTEGER | NOT NULL, FK(`users.id`) | User who posted the job |
+| `title` | TEXT | NOT NULL | e.g., "Junior Software Engineer" |
+| `company` | TEXT | NOT NULL | Company name |
+| `location` | TEXT | NOT NULL | e.g., "Remote", "Austin, TX" |
+| `description` | TEXT | NOT NULL | Job responsibilities & requirements |
+| `application_info`| TEXT | NOT NULL | Application URL or email address |
+| `created_at` | TIMESTAMP | DEFAULT CURRENT_TIMESTAMP | Posting timestamp |
+
+---
+
+## 3. Flask Routes & Endpoints
+
+### Mentorship Management (`/mentorship`)
+
+| Method | Endpoint | Handler | Access | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/mentorship/mentors` | `list_mentors()` | Student, Alumni, Admin | View all available alumni mentors |
+| `GET, POST` | `/mentorship/profile` | `manage_mentor_profile()` | Alumni | Create or update own mentorship profile |
+| `POST` | `/mentorship/request/<int:mentor_id>` | `send_mentorship_request()` | Student | Send a mentorship request to an alumnus |
+| `GET` | `/mentorship/requests` | `view_mentorship_requests()` | Student, Alumni | View incoming (Alumni) or outgoing (Student) requests |
+| `POST` | `/mentorship/requests/<int:req_id>/respond` | `respond_mentorship_request()` | Alumni | Accept or reject a mentorship request |
+
+### Job Opportunities (`/jobs`)
+
+| Method | Endpoint | Handler | Access | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/jobs` | `list_jobs()` | Student, Alumni, Admin | Browse all active job postings |
+| `GET` | `/jobs/<int:job_id>` | `job_detail()` | Student, Alumni, Admin | View details & application instructions |
+| `GET, POST` | `/jobs/create` | `create_job()` | Alumni | Post a new job opportunity |
+| `GET` | `/jobs/my-jobs` | `my_jobs()` | Alumni | View and manage own job postings |
+| `POST` | `/jobs/<int:job_id>/delete` | `delete_job()` | Alumni (Owner), Admin | Remove a job posting |
+
+---
+
+## 4. Role-Based Access Control (RBAC)
+
+Ensure routes are protected using the application's existing decorators (e.g., `@login_required`, `@role_required`):
+
+| Role | Mentorship Permissions | Job Permissions |
+| :--- | :--- | :--- |
+| **Student** | • Browse available mentors<br>• Send mentorship request<br>• View own sent requests & statuses | • Browse all job listings<br>• View job details and application instructions |
+| **Alumni** | • Create/update mentor profile<br>• Toggle mentor availability<br>• View received requests<br>• Accept / Reject requests | • Browse all job listings<br>• Post new jobs<br>• View, edit, or delete own postings |
+| **Admin** | • View all mentor listings<br>• View all requests (audit/moderation) | • Browse all listings<br>• Delete inappropriate job postings |
+
+---
+
+## 5. UI & HTML Templates Required
+
+All templates must inherit from the shared `base.html` layout.
+
+1. **`mentorship/mentors.html`**:
+   - Card grid of active mentors (displays mentor's name, expertise, bio).
+   - "Request Mentorship" modal or button redirecting to a request form (visible only to students).
+2. **`mentorship/profile.html`**:
+   - Form for alumni to set/edit expertise, bio, and toggle an `is_available` checkbox.
+3. **`mentorship/requests.html`**:
+   - **For Alumni:** Table of incoming requests with "Accept" and "Reject" buttons.
+   - **For Students:** Table of outgoing requests showing the current status (`Pending`, `Accepted`, `Rejected`).
+4. **`jobs/index.html`**:
+   - Searchable/filterable list or card layout of jobs.
+   - Displays Job Title, Company, Location, Date Posted, and a "View Details" button.
+   - Prominent "Post a Job" button for alumni users.
+5. **`jobs/detail.html`**:
+   - Comprehensive view of a job listing.
+   - Application instructions (mailto link or external button).
+   - "Delete" button visible only to the posting alumnus or admin.
+6. **`jobs/create.html`**:
+   - Form with Bootstrap-validated inputs for Title, Company, Location, Description, and Application Info.
+
+---
+
+## 6. Validation and Security Requirements
+
+1. **Self-Mentorship Prevention:** Ensure `student_id != mentor_id` when creating a mentorship request.
+2. **Duplicate Request Prevention:** Prevent a student from sending multiple `Pending` requests to the exact same mentor.
+3. **Resource Ownership Verification:**
+   - In `respond_mentorship_request`, verify that `session['user_id'] == request.mentor_id`.
+   - In `delete_job`, verify that `session['user_id'] == job.alumni_id` (unless the user has the `admin` role).
+4. **Input Sanitization & Safe Queries:**
+   - Use parameterized SQL queries (`?` placeholders in `sqlite3`) exclusively to prevent SQL injection.
+   - Enforce server-side string stripping and length checks (e.g., non-empty strings, max lengths for titles and expertise).
+5. **CSRF Protection:** Ensure all state-modifying actions (`POST`) use valid CSRF tokens if already implemented in the project.
+
+---
+
+## 7. Step-by-Step Tasks for Developer Agent
+
+### Phase 1: Database & Schema Migration
+- [ ] **Task 1.1:** Write schema creation scripts/queries in the DB initialization script (e.g., `schema.sql` or `init_db.py`) for `mentorship_profiles`, `mentorship_requests`, and `jobs`.
+- [ ] **Task 1.2:** Run the migration script on the SQLite database without wiping existing Assignment 4 data.
+
+### Phase 2: Service 5 (Mentorship Management)
+- [ ] **Task 2.1:** Implement DB helper functions for mentorship:
+  - `upsert_mentor_profile(alumni_id, expertise, bio, is_available)`
+  - `get_available_mentors()`
+  - `create_mentorship_request(student_id, mentor_id, message)`
+  - `get_requests_for_mentor(mentor_id)`
+  - `get_requests_by_student(student_id)`
+  - `update_request_status(request_id, status)`
+- [ ] **Task 2.2:** Implement mentorship Flask routes with RBAC checks.
+- [ ] **Task 2.3:** Build mentorship frontend templates (`mentors.html`, `profile.html`, `requests.html`).
+
+### Phase 3: Service 6 (Job Opportunities)
+- [ ] **Task 3.1:** Implement DB helper functions for jobs:
+  - `create_job(alumni_id, title, company, location, description, application_info)`
+  - `get_all_jobs()`
+  - `get_job_by_id(job_id)`
+  - `get_jobs_by_alumni(alumni_id)`
+  - `delete_job(job_id)`
+- [ ] **Task 3.2:** Implement job routes with RBAC and ownership checks.
+- [ ] **Task 3.3:** Build job templates (`index.html`, `detail.html`, `create.html`).
+
+### Phase 4: Navigation & Integration Polish
+- [ ] **Task 4.1:** Update the navbar in `base.html` to add conditional links ("Mentorship", "Jobs", "My Requests") based on logged-in user roles.
+- [ ] **Task 4.2:** Perform integration testing:
+  - Log in as Alumni: set up mentorship profile, respond to a request, post a job, delete a job.
+  - Log in as Student: browse mentors, send a request, browse jobs, view job details.
+- [ ] **Task 4.3:** Verify all Assignment 4 features remain intact and functional.

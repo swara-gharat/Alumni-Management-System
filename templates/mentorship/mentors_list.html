@@ -1,0 +1,131 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container my-4">
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>Available Mentors</h2>
+
+        {% if session.get('role') == 'alumni' %}
+        <a href="{{ url_for('manage_mentor_profile') }}"
+           class="btn btn-outline-primary">
+            My Mentor Profile
+        </a>
+        {% endif %}
+    </div>
+
+    {% if mentors %}
+
+    <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
+
+        {% for mentor in mentors %}
+
+        <div class="col">
+            <div class="card h-100 shadow-sm">
+                <div class="card-body">
+
+                    <h5 class="card-title text-primary">
+                        {{ mentor.name }}
+                    </h5>
+
+                    <span class="badge bg-info text-dark">
+                        {{ mentor.expertise_area }}
+                    </span>
+
+                    <p class="card-text mt-3">
+                        {{ mentor.bio if mentor.bio else "No bio provided." }}
+                    </p>
+
+                    {% if session.get('role') == 'student' %}
+
+                    <button type="button"
+                            class="btn btn-primary mt-2"
+                            data-bs-toggle="modal"
+                            data-bs-target="#requestModal{{ mentor.user_id }}">
+                        Request Mentorship
+                    </button>
+
+                    {% endif %}
+
+                </div>
+            </div>
+        </div>
+
+        {% if session.get('role') == 'student' %}
+
+        <div class="modal fade"
+             id="requestModal{{ mentor.user_id }}"
+             tabindex="-1">
+
+            <div class="modal-dialog">
+
+                <form action="{{ url_for('send_mentorship_request',
+                               mentor_id=mentor.user_id) }}"
+                      method="POST">
+
+                    <div class="modal-content">
+
+                        <div class="modal-header">
+                            <h5 class="modal-title">
+                                Request Mentorship
+                            </h5>
+
+                            <button type="button"
+                                    class="btn-close"
+                                    data-bs-dismiss="modal">
+                            </button>
+                        </div>
+
+                        <div class="modal-body">
+
+                            <label class="form-label">
+                                Introduce yourself and explain your goals:
+                            </label>
+
+                            <textarea name="message"
+                                      class="form-control"
+                                      rows="4"
+                                      required
+                                      placeholder="Explain what guidance you are looking for...">
+                            </textarea>
+
+                        </div>
+
+                        <div class="modal-footer">
+
+                            <button type="button"
+                                    class="btn btn-secondary"
+                                    data-bs-dismiss="modal">
+                                Cancel
+                            </button>
+
+                            <button type="submit"
+                                    class="btn btn-primary">
+                                Send Request
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </form>
+
+            </div>
+        </div>
+
+        {% endif %}
+
+        {% endfor %}
+
+    </div>
+
+    {% else %}
+
+    <div class="alert alert-info">
+        No mentors are currently available.
+    </div>
+
+    {% endif %}
+
+</div>
+{% endblock %}

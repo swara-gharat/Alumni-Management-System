@@ -1,0 +1,357 @@
+# Software Quality Assurance & Test Analysis Report
+
+**Project:** Alumni Management System  
+**Services Under Review:** Service 5 (Mentorship Management) & Service 6 (Job Opportunities)  
+**Agent:** Test Agent  
+**Inputs Evaluated:** Planner Agent Specifications & Developer Agent Source Code (`database.py`, `app.py`, Jinja2 Templates)  
+
+---
+
+## 1. Executive Summary
+
+This report delivers a quality inspection, vulnerability assessment, and functional test plan for the Mentorship Management and Job Opportunities modules. 
+
+The evaluation was conducted via static code inspection, architecture traceability, and requirements verification. **Note: Test cases defined in this report are proposed test specifications and have not yet been dynamically executed against a live test environment.**
+
+### Key Findings Summary:
+* **Requirements Conformance:** High coverage of functional workflows (mentor profile creation, request submissions, job postings, search filters). However, key administrative oversight features and schema definitions deviate from the architecture plan.
+* **Security & Access Control:** RBAC decorators are implemented for core routes, but state-changing endpoints lack CSRF defense, and mentor request endpoints fail to validate the target mentor’s existence, role, or availability.
+* **Database/Schema Risks:** Critical mismatch between table and column naming conventions planned versus coded (`mentorship_profiles` vs `mentor_profiles`), presenting severe integration and runtime failure risks.
+
+---
+
+## 2. Requirements Traceability Matrix
+
+| Requirement / Specification | Planned Specification | Implemented Code Status | Conformance Verdict |
+| :--- | :--- | :--- | :--- |
+| **Mentor Profile Table** | `mentorship_profiles(alumni_id, expertise, bio, is_available)` | `mentor_profiles(alumni_id, expertise_area, bio, is_available)` | **Fail / Discrepancy** (Table & Column name mismatch) |
+| **Mentorship Request Table** | `mentorship_requests` with `response_message` column | Implemented table without `response_message` handling | **Partial** (Column omitted in business logic) |
+| **Alumni Mentor Setup** | Create/edit profile, toggle availability | Implemented via `manage_mentor_profile` | **Pass** |
+| **Mentor Directory & Search** | Browse directory, search by name/expertise/bio | Implemented via `list_mentors` with SQL `LIKE` | **Pass** |
+| **Mentorship Request Submission** | Student sends request; prevents self & duplicates | Implemented, but target mentor checks are missing | **Partial** (Functional gap in recipient validation) |
+| **Request Management** | Accept/Reject workflow for Alumni | Implemented via `respond_mentorship_request` | **Pass** |
+| **Admin Mentorship Oversight** | Admin views all requests (audit/moderation) | `view_mentorship_requests` returns `[]` for Admin | **Fail** |
+| **Job Postings CRUD** | Alumni create, read, edit, delete own jobs | All CRUD operations implemented | **Pass** |
+| **Admin Job Moderation** | Admin can delete any inappropriate job posting | Implemented in `delete_job` via role check | **Pass** |
+| **Job Search & Detail View** | Public/Student search and full detail page | Implemented via `list_jobs` and `job_detail` | **Pass** |
+
+---
+
+## 3. Defect & Risk Classification
+
+Identified issues are categorized according to severity: **Critical**, **High**, **Medium**, and **Low**.
+
+```
++---------------------------------------------------------------------------------------+
+|                                    DEFECT MATRIX                                      |
++-----------+-----------------------------------------------------------+---------------+
+| Defect ID | Description                                               | Severity      |
++-----------+-----------------------------------------------------------+---------------+
+| DEF-001   | Schema & Table Name Mismatch (Database Fatal Failure)     | CRITICAL      |
+| DEF-002   | Missing Mentor Validation on Request Dispatch             | HIGH          |
+| DEF-003   | Lack of CSRF Protection on Mutating POST Routes           | HIGH          |
+| DEF-004   | State Inconsistency in Mentorship Request Lifecycle       | MEDIUM        |
+| DEF-005   | Admin Request Moderation View Omitted                     | MEDIUM        |
+| DEF-006   | Loss of User Input on Form Validation Rejection           | MEDIUM        |
+| DEF-007   | Unbounded Text Inputs & Missing Contact Format Validation | LOW           |
++-----------+-----------------------------------------------------------+---------------+
+```
+
+### Detailed Findings
+
+#### DEF-001: Schema & Table Name Mismatch (CRITICAL)
+* **Location:** `database.py` (lines 8, 22, 45, 96)
+* **Description:** The Planner Agent specified `mentorship_profiles` with column `expertise`. The Developer implemented queries targeting `mentor_profiles` with column `expertise_area`.
+* **Impact:** If the database migration script executed the Planner's schema, every mentorship profile query will fail with `sqlite3.OperationalError: no such table: mentor_profiles`.
+
+#### DEF-002: Missing Mentor Existence & Status Validation on Request Submission (HIGH)
+* **Location:** `app.py` (`send_mentorship_request`)
+* **Description:** The endpoint checks `student_id == mentor_id` and checks for duplicate pending requests. However, it **does not verify**:
+  1. Whether `mentor_id` exists in the `users` table.
+  2. Whether `mentor_id` actually belongs to a user with the `Alumni` role.
+  3. Whether the mentor currently has `is_available = 1`.
+* **Impact:** A malicious student can craft POST requests to assign requests to other students, admins, or unavailable mentors, corrupting data integrity.
+
+#### DEF-003: Lack of CSRF Protection on Mutating Endpoints (HIGH)
+* **Location:** `app.py` (`/mentorship/request/<id>`, `/mentorship/requests/<id>/respond`, `/jobs/create`, `/jobs/<id>/edit`, `/jobs/<id>/delete`)
+* **Description:** State-modifying `POST` routes do not validate CSRF tokens.
+* **Impact:** Logged-in alumni or students visiting external malicious pages can be tricked into submitting mentorship requests, deleting job postings, or approving requests via Cross-Site Request Forgery.
+
+#### DEF-004: Missing Request State Machine Constraints (MEDIUM)
+* **Location:** `app.py` (`respond_mentorship_request`)
+* **Description:** The endpoint allows status updates as long as `action in ['Accepted', 'Rejected']`. It does not verify that the request's current status is `'Pending'`.
+* **Impact:** An alumnus can alternate between accepting and rejecting an already finalized request, leading to inconsistent notifications and confusing student history.
+
+#### DEF-005: Admin View Returns Empty Request Set (MEDIUM)
+* **Location:** `app.py` (`view_mentorship_requests`)
+* **Description:** The role check handles `alumni` and `student`. For any other role (including `admin`), it sets `requests_list = []`.
+* **Impact:** Violates the Planner requirement specifying that Admins can view all mentorship requests for moderation and auditing.
+
+#### DEF-006: Form Input Data Evaporation on Validation Failure (MEDIUM)
+* **Location:** `app.py` (`create_job_posting`, `edit_job`, `manage_mentor_profile`)
+* **Description:** When validation fails (e.g., missing required fields), the route renders the template afresh or redirects without re-populating `request.form` contents into the form.
+* **Impact:** Negative user experience: long job descriptions or bios are completely wiped on submission error.
+
+#### DEF-007: Lack of Length Constraints and Input Sanitization (LOW)
+* **Location:** `app.py` and HTML templates
+* **Description:** Inputs like `title`, `company`, `location`, and `expertise_area` lack server-side maximum character length bounds (`maxlength` is also omitted on HTML inputs). Additionally, `application_info` is not validated for URL or email schemes.
+* **Impact:** Potential layout breaking or database bloat from oversized strings.
+
+---
+
+## 4. Role-Based Access Control (RBAC) Assessment
+
+| Endpoint | Method | Intended Access | Implemented Access | Security Verdict |
+| :--- | :--- | :--- | :--- | :--- |
+| `/mentorship/mentors` | GET | All authenticated | `@login_required` (All logged-in) | **Secure** |
+| `/mentorship/profile` | GET, POST | Alumni only | `@role_required('Alumni')` | **Secure** |
+| `/mentorship/request/<id>` | POST | Students only | `@role_required('Student')` | **Vulnerable** (Missing recipient validation) |
+| `/mentorship/requests` | GET | Student, Alumni, Admin | `@login_required` | **Partial** (Fails to serve Admin role) |
+| `/mentorship/requests/<id>/respond` | POST | Target Mentor only | `@role_required('Alumni')` + ownership check | **Secure** (Strict ID ownership verified) |
+| `/jobs` | GET | All authenticated | `@login_required` | **Secure** |
+| `/jobs/<id>` | GET | All authenticated | `@login_required` | **Secure** |
+| `/jobs/create` | GET, POST | Alumni only | `@role_required('Alumni')` | **Secure** |
+| `/jobs/my-jobs` | GET | Alumni only | `@role_required('Alumni')` | **Secure** |
+| `/jobs/<id>/edit` | GET, POST | Posting Alumni only | `@role_required('Alumni')` + ownership check | **Secure** |
+| `/jobs/<id>/delete` | POST | Owner Alumni or Admin | Checked: `is_owner or is_admin` | **Secure** |
+
+---
+
+## 5. Functional Test Cases (Proposed Execution Plan)
+
+> **Notice:** The following 20 functional test cases are **proposed test specifications** formulated for dynamic test execution and regression automation. They have not yet been marked as executed.
+
+### Service 5: Mentorship Management
+
+#### TC-MENT-01: Successful Mentor Profile Creation
+* **Test Type:** Positive
+* **Role:** Alumni
+* **Preconditions:** Logged in as Alumni without an existing mentorship profile.
+* **Steps:**
+  1. Navigate to `/mentorship/profile`.
+  2. Input `Expertise Areas`: `"Python, Cloud Computing, System Architecture"`.
+  3. Input `Bio`: `"10+ years industry experience."`.
+  4. Ensure `is_available` checkbox is checked.
+  5. Submit the form.
+* **Expected Result:** Profile saved in database; user redirected with success flash message; profile appears in `/mentorship/mentors`.
+
+#### TC-MENT-02: Mentor Availability Toggle Off
+* **Test Type:** Positive
+* **Role:** Alumni
+* **Preconditions:** Alumni has an active mentor profile.
+* **Steps:**
+  1. Navigate to `/mentorship/profile`.
+  2. Uncheck `is_available`.
+  3. Submit the form.
+  4. Log in as a Student and visit `/mentorship/mentors`.
+* **Expected Result:** Mentor record updated with `is_available = 0`; mentor is **not** displayed in the active directory for students.
+
+#### TC-MENT-03: Mentor Search and Keyword Filtering
+* **Test Type:** Positive
+* **Role:** Student
+* **Preconditions:** Multiple mentors registered with diverse expertise areas (e.g., "DevOps", "Frontend").
+* **Steps:**
+  1. Navigate to `/mentorship/mentors?search=DevOps`.
+* **Expected Result:** Mentors with "DevOps" in name, bio, or expertise are returned; non-matching mentors are excluded.
+
+#### TC-MENT-04: Student Submits Valid Mentorship Request
+* **Test Type:** Positive
+* **Role:** Student
+* **Preconditions:** At least one available mentor exists.
+* **Steps:**
+  1. Navigate to `/mentorship/mentors`.
+  2. Click "Request Mentorship" modal for active mentor.
+  3. Fill in non-empty introductory pitch.
+  4. Submit request.
+* **Expected Result:** Record inserted into `mentorship_requests` with status `'Pending'`. Student redirected to `/mentorship/requests` displaying request as Pending.
+
+#### TC-MENT-05: Prevention of Self-Mentorship
+* **Test Type:** Negative
+* **Role:** User having Alumni/Student dual context or manipulating IDs
+* **Preconditions:** Logged-in user ID matches target mentor ID.
+* **Steps:**
+  1. Dispatch POST request directly to `/mentorship/request/<own_user_id>`.
+* **Expected Result:** Request rejected with flash message `"You cannot request mentorship from yourself."`; no DB record created.
+
+#### TC-MENT-06: Duplicate Pending Request Prevention
+* **Test Type:** Negative
+* **Role:** Student
+* **Preconditions:** A request from Student A to Mentor B is already `Pending`.
+* **Steps:**
+  1. Dispatch a second POST request to `/mentorship/request/<Mentor_B_ID>`.
+* **Expected Result:** Request rejected with flash message `"You already have a pending mentorship request with this mentor."`; database record count remains 1.
+
+#### TC-MENT-07: Alumni Accepts Mentorship Request
+* **Test Type:** Positive
+* **Role:** Alumni (Target Mentor)
+* **Preconditions:** A pending request exists for the logged-in alumnus.
+* **Steps:**
+  1. Navigate to `/mentorship/requests`.
+  2. Click "Accept" button on the pending record (`action=Accepted`).
+* **Expected Result:** Database record updated to `status = 'Accepted'`; UI updates row to display green "Accepted" badge; action buttons disappear.
+
+#### TC-MENT-08: Alumni Rejects Mentorship Request
+* **Test Type:** Positive
+* **Role:** Alumni (Target Mentor)
+* **Preconditions:** A pending request exists for the logged-in alumnus.
+* **Steps:**
+  1. Navigate to `/mentorship/requests`.
+  2. Click "Reject" button (`action=Rejected`).
+* **Expected Result:** Database record updated to `status = 'Rejected'`; UI updates row to display red "Rejected" badge.
+
+#### TC-MENT-09: Unauthorized Request Resolution Attempt (Cross-Tenant Access)
+* **Test Type:** Negative / Security
+* **Role:** Alumni (Attacker)
+* **Preconditions:** Mentorship request ID 5 exists, directed to Alumnus X. Alumnus Y is logged in.
+* **Steps:**
+  1. Alumnus Y submits POST to `/mentorship/requests/5/respond` with `action=Accepted`.
+* **Expected Result:** Access denied with error flash `"Unauthorized action."`; status in DB remains unchanged.
+
+#### TC-MENT-10: Student Submits Empty Request Message
+* **Test Type:** Negative
+* **Role:** Student
+* **Preconditions:** Available mentor exists.
+* **Steps:**
+  1. Submit POST to `/mentorship/request/<mentor_id>` with `message=""` or whitespace.
+* **Expected Result:** Request rejected with flash `"Please provide an introductory message for your request."`; no DB record created.
+
+---
+
+### Service 6: Job Opportunities
+
+#### TC-JOB-01: Successful Job Opportunity Creation
+* **Test Type:** Positive
+* **Role:** Alumni
+* **Preconditions:** Logged in as Alumni.
+* **Steps:**
+  1. Navigate to `/jobs/create`.
+  2. Fill Title: `"Junior Python Developer"`, Company: `"FinTech Ltd"`, Location: `"Remote"`, Description: `"Develop backend APIs"`, Application Info: `"Send CV to jobs@fintech.com"`.
+  3. Submit form.
+* **Expected Result:** Job created in DB with correct `alumni_id`; user redirected to `/jobs`; posting is visible.
+
+#### TC-JOB-02: Student Searches Job Postings
+* **Test Type:** Positive
+* **Role:** Student
+* **Preconditions:** Jobs exist with varied locations ("Austin, TX", "Remote").
+* **Steps:**
+  1. Navigate to `/jobs?search=Remote`.
+* **Expected Result:** Only jobs containing "Remote" in title, company, location, or description are rendered.
+
+#### TC-JOB-03: View Detailed Job Information
+* **Test Type:** Positive
+* **Role:** Student or Alumni
+* **Preconditions:** Active job ID 10 exists.
+* **Steps:**
+  1. Access `/jobs/10`.
+* **Expected Result:** Page renders full description, company, location, application instructions, and poster name/email.
+
+#### TC-JOB-04: Non-Alumni Blocked from Job Creation
+* **Test Type:** Negative / RBAC
+* **Role:** Student
+* **Preconditions:** Logged in as Student.
+* **Steps:**
+  1. Attempt to access `GET /jobs/create`.
+  2. Attempt to dispatch `POST /jobs/create`.
+* **Expected Result:** Access denied with flash `"Access denied: You do not have permission..."`; redirected to dashboard.
+
+#### TC-JOB-05: Owner Edits Job Posting Successfully
+* **Test Type:** Positive
+* **Role:** Alumni (Posting Owner)
+* **Preconditions:** Job posting exists created by logged-in alumnus.
+* **Steps:**
+  1. Navigate to `/jobs/<job_id>/edit`.
+  2. Modify Title to `"Senior Python Developer"`.
+  3. Submit form.
+* **Expected Result:** Record updated in database; redirected to `/jobs/<job_id>` showing updated title.
+
+#### TC-JOB-06: Unauthorized Alumni Attempts to Edit Another's Job
+* **Test Type:** Negative / Security
+* **Role:** Alumni (Non-owner)
+* **Preconditions:** Job ID 12 posted by Alumnus A. Alumnus B is logged in.
+* **Steps:**
+  1. Alumnus B accesses `GET /jobs/12/edit`.
+  2. Alumnus B submits `POST /jobs/12/edit`.
+* **Expected Result:** Request intercepted; flash error `"You are not authorized to edit this job posting."`; database remains unchanged.
+
+#### TC-JOB-07: Owner Deletes Job Posting
+* **Test Type:** Positive
+* **Role:** Alumni (Posting Owner)
+* **Preconditions:** Active job posting owned by logged-in alumnus.
+* **Steps:**
+  1. Submit `POST /jobs/<job_id>/delete`.
+* **Expected Result:** Job record permanently removed from DB; flash message `"Job posting deleted successfully."`.
+
+#### TC-JOB-08: Admin Deletes Inappropriate Job Posting
+* **Test Type:** Positive / Moderation
+* **Role:** Admin
+* **Preconditions:** Job posted by an alumnus. User logged in as Admin.
+* **Steps:**
+  1. Navigate to `/jobs/<job_id>`.
+  2. Submit `POST /jobs/<job_id>/delete`.
+* **Expected Result:** Admin passes authorization check; job is deleted successfully.
+
+#### TC-JOB-09: Non-Owner Student Attempts Job Deletion
+* **Test Type:** Negative / Security
+* **Role:** Student
+* **Preconditions:** Active job exists.
+* **Steps:**
+  1. Submit `POST /jobs/<job_id>/delete` using an active Student session.
+* **Expected Result:** Deletion rejected with message `"You do not have permission to delete this job posting."`; record intact.
+
+#### TC-JOB-10: Job Creation Validation with Empty Fields
+* **Test Type:** Negative
+* **Role:** Alumni
+* **Preconditions:** Logged in as Alumni.
+* **Steps:**
+  1. Submit `POST /jobs/create` with Title populated but Company left blank.
+* **Expected Result:** Submission rejected with flash `"All fields are required to post a job."`; no DB insertion occurs.
+
+---
+
+## 6. Actionable Remediation Plan
+
+To bring the codebase to production readiness, the Developer Agent should apply the following corrections:
+
+### 1. Resolve Table & Column Schema Inconsistency (DEF-001)
+Align the database helper queries in `database.py` with the Planner's canonical schema:
+```sql
+-- Enforce consistent table naming across schema and queries:
+ALTER TABLE mentor_profiles RENAME TO mentorship_profiles;
+-- Ensure the column is named 'expertise' or update both schema and code uniformly.
+```
+
+### 2. Implement Missing Recipient Verification in Requests (DEF-002)
+In `send_mentorship_request(mentor_id)`, validate that the recipient exists, is an alumnus, and is currently accepting mentees:
+```python
+# Verify mentor validity before inserting request
+mentor_profile = get_mentor_profile(mentor_id)
+if not mentor_profile or mentor_profile['is_available'] != 1:
+    flash("The selected alumnus is not currently accepting mentorship requests.", "danger")
+    return redirect(url_for('list_mentors'))
+```
+
+### 3. Enforce Request State Immutability (DEF-004)
+In `respond_mentorship_request(req_id)`, ensure the request is currently pending:
+```python
+if req['status'] != 'Pending':
+    flash("This request has already been resolved and cannot be changed.", "warning")
+    return redirect(url_for('view_mentorship_requests'))
+```
+
+### 4. Provide Admin Visibility in Mentorship Requests (DEF-005)
+Update `view_mentorship_requests` in `app.py`:
+```python
+elif role == 'admin':
+    requests_list = get_all_mentorship_requests()  # Query all requests with student and mentor joins
+```
+
+### 5. Incorporate Form Preservation (DEF-006)
+When form validation fails in `create_job_posting` or `manage_mentor_profile`, pass `request.form` back into `render_template` so the Jinja template can repopulate values.
+
+---
+
+## 7. Conclusion
+
+While the Developer Agent has implemented the primary workflows for both Mentorship Management and Job Opportunities, **the application cannot be approved for deployment until DEF-001 (Schema Mismatch) and DEF-002 (Target Mentor Validation) are resolved**. 
+
+Once the schema consistency is verified and the suggested remediations are applied, the 20 functional test cases specified above should be formally executed in the integration test suite.

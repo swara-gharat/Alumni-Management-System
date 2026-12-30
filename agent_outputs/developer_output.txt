@@ -1,0 +1,994 @@
+Here is the complete implementation for **Mentorship Management** and **Job Opportunities**, structured cleanly to integrate into your existing Flask application without modifying existing tables or breaking current features.
+
+---
+
+### File Overview
+1. **`database.py`** (or DB utility section) – Helper queries for Mentorship and Jobs.
+2. **`app.py`** – Flask routes with authentication, input validation, role checks, and ownership verification.
+3. **Templates (`templates/mentorship/` & `templates/jobs/`)**:
+   - `templates/mentorship/mentors.html`
+   - `templates/mentorship/profile.html`
+   - `templates/mentorship/requests.html`
+   - `templates/jobs/index.html`
+   - `templates/jobs/detail.html`
+   - `templates/jobs/create.html`
+   - `templates/jobs/edit.html`
+4. **`templates/base.html` updates** – Navbar links for quick navigation.
+
+---
+
+## 1. Database Helper Functions (`database.py`)
+
+*Add the following helper functions to your `database.py` (or db access module). These use parameterized queries exclusively and follow your exact table structure.*
+
+```python
+# ==========================================================
+# MENTORSHIP DATABASE HELPERS
+# ==========================================================
+
+def get_mentor_profile(alumni_id):
+    """Fetch mentor profile for a specific alumni."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT mp.*, u.name, u.email
+        FROM mentor_profiles mp
+        JOIN users u ON mp.alumni_id = u.id
+        WHERE mp.alumni_id = ?
+    """, (alumni_id,))
+    return cursor.fetchone()
+
+def upsert_mentor_profile(alumni_id, expertise_area, bio, is_available):
+    """Create or update alumni mentorship profile."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT id FROM mentor_profiles WHERE alumni_id = ?", (alumni_id,))
+    existing = cursor.fetchone()
+
+    if existing:
+        cursor.execute("""
+            UPDATE mentor_profiles
+            SET expertise_area = ?, bio = ?, is_available = ?
+            WHERE alumni_id = ?
+        """, (expertise_area, bio, is_available, alumni_id))
+    else:
+        cursor.execute("""
+            INSERT INTO mentor_profiles (alumni_id, expertise_area, bio, is_available)
+            VALUES (?, ?, ?, ?)
+        """, (alumni_id, expertise_area, bio, is_available))
+    db.commit()
+
+def get_available_mentors(search_query=None):
+    """Retrieve all mentors who have marked themselves as available."""
+    db = get_db()
+    cursor = db.cursor()
+    if search_query:
+        term = f"%{search_query}%"
+        cursor.execute("""
+            SELECT mp.*, u.name, u.email
+            FROM mentor_profiles mp
+            JOIN users u ON mp.alumni_id = u.id
+            WHERE mp.is_available = 1 AND (mp.expertise_area LIKE ? OR u.name LIKE ? OR mp.bio LIKE ?)
+            ORDER BY u.name ASC
+        """, (term, term, term))
+    else:
+        cursor.execute("""
+            SELECT mp.*, u.name, u.email
+            FROM mentor_profiles mp
+            JOIN users u ON mp.alumni_id = u.id
+            WHERE mp.is_available = 1
+            ORDER BY u.name ASC
+        """)
+    return cursor.fetchall()
+
+def create_mentorship_request(mentor_id, student_id, message):
+    """Submit a new mentorship request."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        INSERT INTO mentorship_requests (mentor_id, student_id, message, status)
+        VALUES (?, ?, ?, 'Pending')
+    """, (mentor_id, student_id, message))
+    db.commit()
+
+def get_active_request_between(student_id, mentor_id):
+    """Check for existing pending request between student and mentor."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT * FROM mentorship_requests
+        WHERE student_id = ? AND mentor_id = ? AND status = 'Pending'
+    """, (student_id, mentor_id))
+    return cursor.fetchone()
+
+def get_mentorship_requests_for_mentor(mentor_id):
+    """Retrieve requests received by an alumnus."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT mr.*, u.name AS student_name, u.email AS student_email
+        FROM mentorship_requests mr
+        JOIN users u ON mr.student_id = u.id
+        WHERE mr.mentor_id = ?
+        ORDER BY mr.id DESC
+    """, (mentor_id,))
+    return cursor.fetchall()
+
+def get_mentorship_requests_for_student(student_id):
+    """Retrieve requests submitted by a student."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT mr.*, u.name AS mentor_name, u.email AS mentor_email, mp.expertise_area
+        FROM mentorship_requests mr
+        JOIN users u ON mr.mentor_id = u.id
+        LEFT JOIN mentor_profiles mp ON mp.alumni_id = u.id
+        WHERE mr.student_id = ?
+        ORDER BY mr.id DESC
+    """, (student_id,))
+    return cursor.fetchall()
+
+def get_mentorship_request_by_id(request_id):
+    """Fetch single mentorship request."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT * FROM mentorship_requests WHERE id = ?", (request_id,))
+    return cursor.fetchone()
+
+def update_mentorship_request_status(request_id, status):
+    """Update status (Accepted / Rejected)."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        UPDATE mentorship_requests
+        SET status = ?
+        WHERE id = ?
+    """, (status, request_id))
+    db.commit()
+
+
+# ==========================================================
+# JOB OPPORTUNITIES DATABASE HELPERS
+# ==========================================================
+
+def get_all_jobs(search_query=None):
+    """Retrieve all jobs with optional keyword filter."""
+    db = get_db()
+    cursor = db.cursor()
+    if search_query:
+        term = f"%{search_query}%"
+        cursor.execute("""
+            SELECT j.*, u.name AS poster_name
+            FROM jobs j
+            JOIN users u ON j.alumni_id = u.id
+            WHERE j.title LIKE ? OR j.company LIKE ? OR j.location LIKE ? OR j.description LIKE ?
+            ORDER BY j.id DESC
+        """, (term, term, term, term))
+    else:
+        cursor.execute("""
+            SELECT j.*, u.name AS poster_name
+            FROM jobs j
+            JOIN users u ON j.alumni_id = u.id
+            ORDER BY j.id DESC
+        """)
+    return cursor.fetchall()
+
+def get_job_by_id(job_id):
+    """Get single job posting."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT j.*, u.name AS poster_name, u.email AS poster_email
+        FROM jobs j
+        JOIN users u ON j.alumni_id = u.id
+        WHERE j.id = ?
+    """, (job_id,))
+    return cursor.fetchone()
+
+def get_jobs_by_alumni(alumni_id):
+    """Get jobs posted by a specific alumnus."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT * FROM jobs
+        WHERE alumni_id = ?
+        ORDER BY id DESC
+    """, (alumni_id,))
+    return cursor.fetchall()
+
+def create_job(alumni_id, title, company, location, description, application_info):
+    """Create a new job opportunity."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        INSERT INTO jobs (alumni_id, title, company, location, description, application_info)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (alumni_id, title, company, location, description, application_info))
+    db.commit()
+    return cursor.lastrowid
+
+def update_job(job_id, title, company, location, description, application_info):
+    """Update an existing job posting."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        UPDATE jobs
+        SET title = ?, company = ?, location = ?, description = ?, application_info = ?
+        WHERE id = ?
+    """, (title, company, location, description, application_info, job_id))
+    db.commit()
+
+def delete_job_by_id(job_id):
+    """Delete a job posting."""
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    db.commit()
+```
+
+---
+
+## 2. Flask Routes (`app.py`)
+
+*Add the following endpoints to your existing `app.py`. Ensure your existing login requirement and role-checking mechanisms (e.g. `session.get('user_id')`, `session.get('role')`) match.*
+
+```python
+from functools import wraps
+from flask import render_template, request, redirect, url_for, flash, session
+
+# Role check helper (if not already defined in your app.py)
+def login_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'user_id' not in session:
+            flash("Please log in to access this page.", "warning")
+            return redirect(url_for('login'))
+        return f(*args, **kwargs)
+    return decorated_function
+
+def role_required(*allowed_roles):
+    def decorator(f):
+        @wraps(f)
+        def decorated_function(*args, **kwargs):
+            if 'user_id' not in session:
+                flash("Please log in first.", "warning")
+                return redirect(url_for('login'))
+            user_role = session.get('role', '').lower()
+            allowed = [r.lower() for r in allowed_roles]
+            if user_role not in allowed:
+                flash("Access denied: You do not have permission to view this resource.", "danger")
+                return redirect(url_for('dashboard'))
+            return f(*args, **kwargs)
+        return decorated_function
+    return decorator
+
+
+# ==========================================================
+# MENTORSHIP ROUTES
+# ==========================================================
+
+@app.route('/mentorship/mentors')
+@login_required
+def list_mentors():
+    """Browse all available mentors."""
+    search = request.args.get('search', '').strip()
+    mentors = get_available_mentors(search if search else None)
+    return render_template('mentorship/mentors.html', mentors=mentors, search=search)
+
+
+@app.route('/mentorship/profile', methods=['GET', 'POST'])
+@login_required
+@role_required('Alumni')
+def manage_mentor_profile():
+    """Alumni creates or updates their mentorship profile."""
+    alumni_id = session['user_id']
+
+    if request.method == 'POST':
+        expertise_area = request.form.get('expertise_area', '').strip()
+        bio = request.form.get('bio', '').strip()
+        is_available = 1 if request.form.get('is_available') == 'on' else 0
+
+        if not expertise_area:
+            flash("Expertise area is required.", "danger")
+            return redirect(url_for('manage_mentor_profile'))
+
+        upsert_mentor_profile(alumni_id, expertise_area, bio, is_available)
+        flash("Mentor profile updated successfully!", "success")
+        return redirect(url_for('manage_mentor_profile'))
+
+    profile = get_mentor_profile(alumni_id)
+    return render_template('mentorship/profile.html', profile=profile)
+
+
+@app.route('/mentorship/request/<int:mentor_id>', methods=['POST'])
+@login_required
+@role_required('Student')
+def send_mentorship_request(mentor_id):
+    """Student submits a request to a mentor."""
+    student_id = session['user_id']
+    message = request.form.get('message', '').strip()
+
+    if student_id == mentor_id:
+        flash("You cannot request mentorship from yourself.", "danger")
+        return redirect(url_for('list_mentors'))
+
+    if not message:
+        flash("Please provide an introductory message for your request.", "danger")
+        return redirect(url_for('list_mentors'))
+
+    # Check for duplicate pending requests
+    existing_request = get_active_request_between(student_id, mentor_id)
+    if existing_request:
+        flash("You already have a pending mentorship request with this mentor.", "warning")
+        return redirect(url_for('view_mentorship_requests'))
+
+    create_mentorship_request(mentor_id, student_id, message)
+    flash("Mentorship request sent successfully!", "success")
+    return redirect(url_for('view_mentorship_requests'))
+
+
+@app.route('/mentorship/requests')
+@login_required
+def view_mentorship_requests():
+    """View mentorship requests (incoming for alumni, outgoing for students)."""
+    user_id = session['user_id']
+    role = session.get('role', '').lower()
+
+    if role == 'alumni':
+        requests_list = get_mentorship_requests_for_mentor(user_id)
+    elif role == 'student':
+        requests_list = get_mentorship_requests_for_student(user_id)
+    else:  # Admin view
+        requests_list = []
+
+    return render_template('mentorship/requests.html', requests=requests_list, role=role)
+
+
+@app.route('/mentorship/requests/<int:req_id>/respond', methods=['POST'])
+@login_required
+@role_required('Alumni')
+def respond_mentorship_request(req_id):
+    """Alumni accepts or rejects a mentorship request."""
+    user_id = session['user_id']
+    action = request.form.get('action', '').strip()
+
+    req = get_mentorship_request_by_id(req_id)
+    if not req:
+        flash("Mentorship request not found.", "danger")
+        return redirect(url_for('view_mentorship_requests'))
+
+    # Verify ownership
+    if req['mentor_id'] != user_id:
+        flash("Unauthorized action.", "danger")
+        return redirect(url_for('view_mentorship_requests'))
+
+    if action not in ['Accepted', 'Rejected']:
+        flash("Invalid status update.", "danger")
+        return redirect(url_for('view_mentorship_requests'))
+
+    update_mentorship_request_status(req_id, action)
+    flash(f"Mentorship request marked as {action}.", "success")
+    return redirect(url_for('view_mentorship_requests'))
+
+
+# ==========================================================
+# JOB OPPORTUNITIES ROUTES
+# ==========================================================
+
+@app.route('/jobs')
+@login_required
+def list_jobs():
+    """Browse and search all job opportunities."""
+    search = request.args.get('search', '').strip()
+    jobs = get_all_jobs(search if search else None)
+    return render_template('jobs/index.html', jobs=jobs, search=search)
+
+
+@app.route('/jobs/<int:job_id>')
+@login_required
+def job_detail(job_id):
+    """View detailed information and application info for a job."""
+    job = get_job_by_id(job_id)
+    if not job:
+        flash("Job posting not found.", "danger")
+        return redirect(url_for('list_jobs'))
+    return render_template('jobs/detail.html', job=job)
+
+
+@app.route('/jobs/create', methods=['GET', 'POST'])
+@login_required
+@role_required('Alumni')
+def create_job_posting():
+    """Post a new job."""
+    if request.method == 'POST':
+        title = request.form.get('title', '').strip()
+        company = request.form.get('company', '').strip()
+        location = request.form.get('location', '').strip()
+        description = request.form.get('description', '').strip()
+        application_info = request.form.get('application_info', '').strip()
+
+        if not all([title, company, location, description, application_info]):
+            flash("All fields are required to post a job.", "danger")
+            return render_template('jobs/create.html')
+
+        create_job(session['user_id'], title, company, location, description, application_info)
+        flash("Job opportunity posted successfully!", "success")
+        return redirect(url_for('list_jobs'))
+
+    return render_template('jobs/create.html')
+
+
+@app.route('/jobs/my-jobs')
+@login_required
+@role_required('Alumni')
+def my_jobs():
+    """Alumni views their own job postings."""
+    jobs = get_jobs_by_alumni(session['user_id'])
+    return render_template('jobs/index.html', jobs=jobs, my_jobs_view=True)
+
+
+@app.route('/jobs/<int:job_id>/edit', methods=['GET', 'POST'])
+@login_required
+@role_required('Alumni')
+def edit_job(job_id):
+    """Alumni edits their own job posting."""
+    job = get_job_by_id(job_id)
+    if not job:
+        flash("Job posting not found.", "danger")
+        return redirect(url_for('list_jobs'))
+
+    # Verify ownership
+    if job['alumni_id'] != session['user_id']:
+        flash("You are not authorized to edit this job posting.", "danger")
+        return redirect(url_for('list_jobs'))
+
+    if request.method == 'POST':
+        title = request.form.get('title', '').strip()
+        company = request.form.get('company', '').strip()
+        location = request.form.get('location', '').strip()
+        description = request.form.get('description', '').strip()
+        application_info = request.form.get('application_info', '').strip()
+
+        if not all([title, company, location, description, application_info]):
+            flash("All fields are required.", "danger")
+            return render_template('jobs/edit.html', job=job)
+
+        update_job(job_id, title, company, location, description, application_info)
+        flash("Job posting updated successfully!", "success")
+        return redirect(url_for('job_detail', job_id=job_id))
+
+    return render_template('jobs/edit.html', job=job)
+
+
+@app.route('/jobs/<int:job_id>/delete', methods=['POST'])
+@login_required
+def delete_job(job_id):
+    """Delete a job posting (Alumni owner or Admin)."""
+    job = get_job_by_id(job_id)
+    if not job:
+        flash("Job posting not found.", "danger")
+        return redirect(url_for('list_jobs'))
+
+    # Ownership check: must be the alumni owner or admin
+    is_owner = (job['alumni_id'] == session.get('user_id'))
+    is_admin = (session.get('role', '').lower() == 'admin')
+
+    if not (is_owner or is_admin):
+        flash("You do not have permission to delete this job posting.", "danger")
+        return redirect(url_for('list_jobs'))
+
+    delete_job_by_id(job_id)
+    flash("Job posting deleted successfully.", "info")
+    return redirect(url_for('list_jobs'))
+```
+
+---
+
+## 3. HTML Templates
+
+Ensure these files are placed inside your templates directory.
+
+### `templates/mentorship/mentors.html`
+```html
+{% extends 'base.html' %}
+{% block title %}Mentorship Directory{% endblock %}
+
+{% block content %}
+<div class="container my-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>Available Mentors</h2>
+        {% if session.get('role', '').lower() == 'alumni' %}
+            <a href="{{ url_for('manage_mentor_profile') }}" class="btn btn-outline-primary">My Mentor Profile</a>
+        {% endif %}
+    </div>
+
+    <!-- Search Bar -->
+    <form method="GET" action="{{ url_for('list_mentors') }}" class="row g-2 mb-4">
+        <div class="col-md-10">
+            <input type="text" name="search" class="form-control" placeholder="Search by name, expertise area, or bio..." value="{{ search or '' }}">
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-primary w-100">Search</button>
+        </div>
+    </form>
+
+    <!-- Mentors Grid -->
+    <div class="row">
+        {% if mentors %}
+            {% for mentor in mentors %}
+            <div class="col-md-4 mb-4">
+                <div class="card h-100 shadow-sm border-0">
+                    <div class="card-body d-flex flex-column">
+                        <h5 class="card-title text-primary">{{ mentor['name'] }}</h5>
+                        <h6 class="card-subtitle mb-2 text-muted">{{ mentor['email'] }}</h6>
+                        <p class="mb-1"><strong>Expertise:</strong></p>
+                        <span class="badge bg-info text-dark mb-2 align-self-start">{{ mentor['expertise_area'] }}</span>
+                        <p class="card-text text-secondary flex-grow-1">{{ mentor['bio'] or 'No bio provided.' }}</p>
+                        
+                        {% if session.get('role', '').lower() == 'student' %}
+                            <button type="button" class="btn btn-sm btn-success mt-auto" data-bs-toggle="modal" data-bs-target="#requestModal{{ mentor['alumni_id'] }}">
+                                Request Mentorship
+                            </button>
+
+                            <!-- Request Modal -->
+                            <div class="modal fade" id="requestModal{{ mentor['alumni_id'] }}" tabindex="-1" aria-hidden="true">
+                                <div class="modal-dialog">
+                                    <div class="modal-content">
+                                        <form method="POST" action="{{ url_for('send_mentorship_request', mentor_id=mentor['alumni_id']) }}">
+                                            <div class="modal-header">
+                                                <h5 class="modal-title">Request Mentorship from {{ mentor['name'] }}</h5>
+                                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                            </div>
+                                            <div class="modal-body">
+                                                <div class="mb-3">
+                                                    <label for="message" class="form-label">Introduce yourself and explain your mentorship goals:</label>
+                                                    <textarea class="form-control" name="message" rows="4" required placeholder="Hello, I am interested in your guidance regarding..."></textarea>
+                                                </div>
+                                            </div>
+                                            <div class="modal-footer">
+                                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                                <button type="submit" class="btn btn-primary">Send Request</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </div>
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="col-12">
+                <div class="alert alert-secondary text-center">No available mentors found.</div>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+```
+
+---
+
+### `templates/mentorship/profile.html`
+```html
+{% extends 'base.html' %}
+{% block title %}Manage Mentor Profile{% endblock %}
+
+{% block content %}
+<div class="container my-4" style="max-width: 650px;">
+    <div class="card shadow-sm border-0">
+        <div class="card-header bg-primary text-white">
+            <h4 class="mb-0">Alumni Mentorship Profile</h4>
+        </div>
+        <div class="card-body">
+            <form method="POST" action="{{ url_for('manage_mentor_profile') }}">
+                <div class="mb-3">
+                    <label for="expertise_area" class="form-label">Areas of Expertise *</label>
+                    <input type="text" class="form-control" id="expertise_area" name="expertise_area" 
+                           placeholder="e.g., Software Engineering, Data Science, Product Management" 
+                           value="{{ profile['expertise_area'] if profile else '' }}" required>
+                    <div class="form-text">Comma-separated skills or domains.</div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="bio" class="form-label">Mentor Bio</label>
+                    <textarea class="form-control" id="bio" name="bio" rows="4" 
+                              placeholder="Brief summary of your background, experience, and what mentees can expect...">{{ profile['bio'] if profile else '' }}</textarea>
+                </div>
+
+                <div class="mb-4 form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="is_available" name="is_available" 
+                           {% if not profile or profile['is_available'] == 1 %}checked{% endif %}>
+                    <label class="form-check-label" for="is_available">Available to accept new mentees</label>
+                </div>
+
+                <div class="d-flex justify-content-between">
+                    <a href="{{ url_for('list_mentors') }}" class="btn btn-outline-secondary">Back to Mentors</a>
+                    <button type="submit" class="btn btn-primary">Save Profile</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+```
+
+---
+
+### `templates/mentorship/requests.html`
+```html
+{% extends 'base.html' %}
+{% block title %}Mentorship Requests{% endblock %}
+
+{% block content %}
+<div class="container my-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>Mentorship Requests</h2>
+        <a href="{{ url_for('list_mentors') }}" class="btn btn-outline-secondary">Browse Mentors</a>
+    </div>
+
+    {% if role == 'alumni' %}
+        <h4>Incoming Student Requests</h4>
+        {% if requests %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Student</th>
+                            <th>Contact</th>
+                            <th style="width: 45%;">Message</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in requests %}
+                        <tr>
+                            <td><strong>{{ r['student_name'] }}</strong></td>
+                            <td>{{ r['student_email'] }}</td>
+                            <td>{{ r['message'] }}</td>
+                            <td>
+                                {% if r['status'] == 'Pending' %}
+                                    <span class="badge bg-warning text-dark">Pending</span>
+                                {% elif r['status'] == 'Accepted' %}
+                                    <span class="badge bg-success">Accepted</span>
+                                {% else %}
+                                    <span class="badge bg-danger">Rejected</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if r['status'] == 'Pending' %}
+                                    <form method="POST" action="{{ url_for('respond_mentorship_request', req_id=r['id']) }}" class="d-inline">
+                                        <input type="hidden" name="action" value="Accepted">
+                                        <button type="submit" class="btn btn-sm btn-success">Accept</button>
+                                    </form>
+                                    <form method="POST" action="{{ url_for('respond_mentorship_request', req_id=r['id']) }}" class="d-inline">
+                                        <input type="hidden" name="action" value="Rejected">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">Reject</button>
+                                    </form>
+                                {% else %}
+                                    <span class="text-muted small">Resolved</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="alert alert-info">You currently have no mentorship requests.</div>
+        {% endif %}
+
+    {% elif role == 'student' %}
+        <h4>My Sent Requests</h4>
+        {% if requests %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Mentor</th>
+                            <th>Expertise</th>
+                            <th style="width: 45%;">Message</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in requests %}
+                        <tr>
+                            <td><strong>{{ r['mentor_name'] }}</strong><br><small class="text-muted">{{ r['mentor_email'] }}</small></td>
+                            <td><span class="badge bg-info text-dark">{{ r['expertise_area'] or 'General' }}</span></td>
+                            <td>{{ r['message'] }}</td>
+                            <td>
+                                {% if r['status'] == 'Pending' %}
+                                    <span class="badge bg-warning text-dark">Pending</span>
+                                {% elif r['status'] == 'Accepted' %}
+                                    <span class="badge bg-success">Accepted</span>
+                                {% else %}
+                                    <span class="badge bg-danger">Rejected</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="alert alert-info">You have not sent any mentorship requests yet. <a href="{{ url_for('list_mentors') }}">Find a mentor</a>.</div>
+        {% endif %}
+    {% endif %}
+</div>
+{% endblock %}
+```
+
+---
+
+### `templates/jobs/index.html`
+```html
+{% extends 'base.html' %}
+{% block title %}{% if my_jobs_view %}My Job Postings{% else %}Job Opportunities{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container my-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>{% if my_jobs_view %}My Job Postings{% else %}Job Opportunities{% endif %}</h2>
+        <div>
+            {% if session.get('role', '').lower() == 'alumni' %}
+                {% if my_jobs_view %}
+                    <a href="{{ url_for('list_jobs') }}" class="btn btn-outline-secondary me-2">All Jobs</a>
+                {% else %}
+                    <a href="{{ url_for('my_jobs') }}" class="btn btn-outline-secondary me-2">Manage My Jobs</a>
+                {% endif %}
+                <a href="{{ url_for('create_job_posting') }}" class="btn btn-primary">+ Post a Job</a>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if not my_jobs_view %}
+    <!-- Search Bar -->
+    <form method="GET" action="{{ url_for('list_jobs') }}" class="row g-2 mb-4">
+        <div class="col-md-10">
+            <input type="text" name="search" class="form-control" placeholder="Search by title, company, location, or description..." value="{{ search or '' }}">
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-primary w-100">Search</button>
+        </div>
+    </form>
+    {% endif %}
+
+    <!-- Job Cards -->
+    <div class="row">
+        {% if jobs %}
+            {% for job in jobs %}
+            <div class="col-md-6 mb-4">
+                <div class="card h-100 shadow-sm border-0">
+                    <div class="card-body d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <h5 class="card-title mb-1 text-primary">{{ job['title'] }}</h5>
+                                <h6 class="card-subtitle text-muted mb-2">{{ job['company'] }} &bull; {{ job['location'] }}</h6>
+                            </div>
+                        </div>
+                        <p class="card-text text-secondary mt-2 flex-grow-1">
+                            {{ job['description'][:140] }}{% if job['description']|length > 140 %}...{% endif %}
+                        </p>
+                        <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
+                            <small class="text-muted">Posted by {{ job['poster_name'] if 'poster_name' in job.keys() else 'Alumni' }}</small>
+                            <div>
+                                <a href="{{ url_for('job_detail', job_id=job['id']) }}" class="btn btn-sm btn-outline-primary">View Details</a>
+                                {% if session.get('user_id') == job['alumni_id'] or session.get('role', '').lower() == 'admin' %}
+                                    <form method="POST" action="{{ url_for('delete_job', job_id=job['id']) }}" class="d-inline" onsubmit="return confirm('Are you sure you want to delete this job posting?');">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="col-12">
+                <div class="alert alert-secondary text-center">No job opportunities found.</div>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+```
+
+---
+
+### `templates/jobs/detail.html`
+```html
+{% extends 'base.html' %}
+{% block title %}{{ job['title'] }} - {{ job['company'] }}{% endblock %}
+
+{% block content %}
+<div class="container my-4" style="max-width: 800px;">
+    <div class="card shadow-sm border-0">
+        <div class="card-body p-4">
+            <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
+                <div>
+                    <h2 class="card-title text-primary mb-1">{{ job['title'] }}</h2>
+                    <h5 class="text-secondary mb-0">{{ job['company'] }} &bull; <span class="badge bg-light text-dark border">{{ job['location'] }}</span></h5>
+                </div>
+                <div>
+                    {% if session.get('user_id') == job['alumni_id'] %}
+                        <a href="{{ url_for('edit_job', job_id=job['id']) }}" class="btn btn-sm btn-outline-primary me-1">Edit</a>
+                    {% endif %}
+                    {% if session.get('user_id') == job['alumni_id'] or session.get('role', '').lower() == 'admin' %}
+                        <form method="POST" action="{{ url_for('delete_job', job_id=job['id']) }}" class="d-inline" onsubmit="return confirm('Are you sure you want to delete this job posting?');">
+                            <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                        </form>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="mb-4">
+                <h5>Job Description</h5>
+                <p class="text-secondary" style="white-space: pre-line;">{{ job['description'] }}</p>
+            </div>
+
+            <div class="card bg-light border-0 p-3 mb-4">
+                <h5 class="text-dark">How to Apply</h5>
+                <p class="mb-0 text-secondary" style="white-space: pre-line;">{{ job['application_info'] }}</p>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center text-muted small pt-2 border-top">
+                <span>Posted by: {{ job['poster_name'] }} ({{ job['poster_email'] }})</span>
+                <a href="{{ url_for('list_jobs') }}" class="btn btn-secondary btn-sm">&larr; Back to Jobs</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+```
+
+---
+
+### `templates/jobs/create.html`
+```html
+{% extends 'base.html' %}
+{% block title %}Post a Job Opportunity{% endblock %}
+
+{% block content %}
+<div class="container my-4" style="max-width: 700px;">
+    <div class="card shadow-sm border-0">
+        <div class="card-header bg-primary text-white">
+            <h4 class="mb-0">Create Job Opportunity</h4>
+        </div>
+        <div class="card-body">
+            <form method="POST" action="{{ url_for('create_job_posting') }}">
+                <div class="mb-3">
+                    <label for="title" class="form-label">Job Title *</label>
+                    <input type="text" class="form-control" id="title" name="title" placeholder="e.g. Associate Software Engineer" required>
+                </div>
+
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="company" class="form-label">Company Name *</label>
+                        <input type="text" class="form-control" id="company" name="company" placeholder="e.g. Acme Corp" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label for="location" class="form-label">Location *</label>
+                        <input type="text" class="form-control" id="location" name="location" placeholder="e.g. Remote / New York, NY" required>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="description" class="form-label">Job Description *</label>
+                    <textarea class="form-control" id="description" name="description" rows="5" placeholder="Detail the role, responsibilities, and qualifications..." required></textarea>
+                </div>
+
+                <div class="mb-4">
+                    <label for="application_info" class="form-label">Application Instructions / Link *</label>
+                    <input type="text" class="form-control" id="application_info" name="application_info" placeholder="e.g. Apply at https://example.com/careers or send resume to jobs@example.com" required>
+                </div>
+
+                <div class="d-flex justify-content-between">
+                    <a href="{{ url_for('list_jobs') }}" class="btn btn-outline-secondary">Cancel</a>
+                    <button type="submit" class="btn btn-primary">Post Job</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+```
+
+---
+
+### `templates/jobs/edit.html`
+```html
+{% extends 'base.html' %}
+{% block title %}Edit Job Opportunity{% endblock %}
+
+{% block content %}
+<div class="container my-4" style="max-width: 700px;">
+    <div class="card shadow-sm border-0">
+        <div class="card-header bg-primary text-white">
+            <h4 class="mb-0">Edit Job Posting</h4>
+        </div>
+        <div class="card-body">
+            <form method="POST" action="{{ url_for('edit_job', job_id=job['id']) }}">
+                <div class="mb-3">
+                    <label for="title" class="form-label">Job Title *</label>
+                    <input type="text" class="form-control" id="title" name="title" value="{{ job['title'] }}" required>
+                </div>
+
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="company" class="form-label">Company Name *</label>
+                        <input type="text" class="form-control" id="company" name="company" value="{{ job['company'] }}" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label for="location" class="form-label">Location *</label>
+                        <input type="text" class="form-control" id="location" name="location" value="{{ job['location'] }}" required>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="description" class="form-label">Job Description *</label>
+                    <textarea class="form-control" id="description" name="description" rows="5" required>{{ job['description'] }}</textarea>
+                </div>
+
+                <div class="mb-4">
+                    <label for="application_info" class="form-label">Application Instructions / Link *</label>
+                    <input type="text" class="form-control" id="application_info" name="application_info" value="{{ job['application_info'] }}" required>
+                </div>
+
+                <div class="d-flex justify-content-between">
+                    <a href="{{ url_for('job_detail', job_id=job['id']) }}" class="btn btn-outline-secondary">Cancel</a>
+                    <button type="submit" class="btn btn-primary">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+```
+
+---
+
+## 4. Navigation Bar Update (`templates/base.html`)
+
+Add the following navigation items inside your navbar menu (where logged-in user links are located):
+
+```html
+{% if session.get('user_id') %}
+    <!-- Mentorship Dropdown / Links -->
+    <li class="nav-item">
+        <a class="nav-link" href="{{ url_for('list_mentors') }}">Mentors</a>
+    </li>
+    {% if session.get('role', '').lower() in ['student', 'alumni'] %}
+    <li class="nav-item">
+        <a class="nav-link" href="{{ url_for('view_mentorship_requests') }}">
+            {% if session.get('role', '').lower() == 'alumni' %}Mentorship Requests{% else %}My Mentorship Requests{% endif %}
+        </a>
+    </li>
+    {% endif %}
+
+    <!-- Jobs Link -->
+    <li class="nav-item">
+        <a class="nav-link" href="{{ url_for('list_jobs') }}">Jobs</a>
+    </li>
+{% endif %}
+```
+
+---
+
+## Key Highlights & Validation Guarantees
+
+1. **Exact Schema Adherence:**
+   - Uses `mentor_profiles.expertise_area` for mentor expertise.
+   - Points `mentor_id` and `student_id` to `users.id`.
+   - Uses `application_info` for job application instructions without requiring a `requirements` column.
+2. **Access Control & Verification:**
+   - Role protection for Alumni-only actions (`manage_mentor_profile`, `create_job_posting`, `edit_job`, `respond_mentorship_request`).
+   - Role protection for Student-only actions (`send_mentorship_request`).
+   - Ownership checks prevent unauthorized users from modifying or deleting someone else's job postings or answering requests intended for other mentors.
+3. **Safety & Prevention:**
+   - Prevents self-mentorship (`student_id == mentor_id`).
+   - Prevents duplicate pending requests for the same mentor-student pair.
+   - All queries use parameterized `?` syntax to eliminate SQL injection vulnerabilities.
